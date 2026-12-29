@@ -1,0 +1,23 @@
+error: deriving `Default` would create `Both` without validating it
+       help: implement `Default` by hand, for example by returning a constant that is validated at compile time using `const_fn`
+       help: if it always produces valid values, add `allow_unvalidated(Default)`
+ --> tests/ui/unvalidated_derives.rs:4:17
+  |
+4 | #[derive(Debug, Default, serde::Deserialize)]
+  |                 ^^^^^^^
+
+error: deriving `Deserialize` would create `Both` without validating it
+       help: add the `serde` flag to validate when deserializing
+       help: if it always produces valid values, add `allow_unvalidated(Deserialize)`
+ --> tests/ui/unvalidated_derives.rs:4:26
+  |
+4 | #[derive(Debug, Default, serde::Deserialize)]
+  |                          ^^^^^^^^^^^^^^^^^^
+
+error: deriving `Default` would create `OnField` without validating it
+       help: implement `Default` by hand, for example by returning a constant that is validated at compile time using `const_fn`
+       help: if it always produces valid values, add `allow_unvalidated(Default)`
+  --> tests/ui/unvalidated_derives.rs:11:10
+   |
+11 | #[derive(Default, serde::Deserialize)]
+   |          ^^^^^^^

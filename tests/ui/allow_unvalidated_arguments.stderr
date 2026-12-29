@@ -1,0 +1,11 @@
+error: `serde` already validates when deserializing, so this has no effect
+ --> tests/ui/allow_unvalidated_arguments.rs:3:43
+  |
+3 | #[static_builder(serde, allow_unvalidated(Deserialize, Clone))]
+  |                                           ^^^^^^^^^^^
+
+error: only `Default` and `Deserialize` are supported here
+ --> tests/ui/allow_unvalidated_arguments.rs:3:56
+  |
+3 | #[static_builder(serde, allow_unvalidated(Deserialize, Clone))]
+  |                                                        ^^^^^

@@ -4,8 +4,7 @@
 //! Provide the defaults from a function that takes the required fields,
 //! so that those can't be forgotten.
 //!
-//! Don't derive `Default` below `#[static_builder]`: it would also apply to
-//! the target struct, letting callers create one without validation.
+//! If every field has a default, see the `default_values` example instead.
 //!
 //! Run with `cargo run --example optional_fields`.
 

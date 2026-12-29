@@ -27,6 +27,8 @@ use proc_macro::TokenStream;
 ///   Validators must be `const fn`s returning exactly `error_type`,
 ///   or a `&str` error when combined with `panic_on_error`.
 ///   The fields cannot have destructors, which excludes types like `String`.
+/// - `allow_unvalidated(Default, Deserialize)`: allow deriving these traits despite
+///   having a validator. See below.
 ///
 /// Fields can have their own validators, using `#[builder(...)]` on the field:
 /// - `validator = path`: a `fn(&T) -> Result<(), E>` to run on the value of the field.
@@ -40,6 +42,13 @@ use proc_macro::TokenStream;
 /// Attributes below this one, including derives, are also applied to the builder.
 /// When using `serde`, a `Deserialize` derive is not needed; if there is one,
 /// it must be below this attribute.
+///
+/// If there is a validator, deriving `Default`, or `Deserialize` without `serde`,
+/// is an error, because these would create the struct without running it.
+/// This only detects derives below this attribute, not ones above it.
+/// If you know that they always produce valid values, use `allow_unvalidated`.
+/// Implementing the traits by hand is always allowed; for `Default`, consider returning
+/// a constant made with `const_fn`, which is validated at compile time.
 ///
 /// Private fields only protect the struct from code outside its module:
 /// code in the same module can still construct it without validation.

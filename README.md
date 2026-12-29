@@ -23,7 +23,10 @@ let range = RangeBuilder { lo: 1, hi: 2 }.build()?;
 
 With the `serde` flag, `Range` also implements `Deserialize`, and invalid input is rejected with the validator's error.
 This requires `serde` with the `derive` feature in your crate.
-Without the flag, deriving `Deserialize` yourself **bypasses the validator**.
+
+Deriving `Deserialize` without the flag, or deriving `Default`, would bypass the validator, so both are compile errors.
+If you know that the derived implementation only produces valid values, opt out with `allow_unvalidated(Default)`.
+Derives placed above `#[static_builder]` can't be detected, so put them below it.
 
 With the `const_fn` and `panic_on_error` flags, an invalid constant is a compile error.
 Validators must be `const fn`s, and the fields can't have destructors, which excludes types like `String`.
@@ -45,6 +48,7 @@ http_port: u16,
 | Loading config files or requests you don't control | [`config_file`](examples/config_file.rs) |
 | Checking hand-written constants during the build | [`const_table`](examples/const_table.rs) |
 | Some fields are optional, or values are modified later | [`optional_fields`](examples/optional_fields.rs) |
+| Implementing `Default` without validating it every time | [`default_values`](examples/default_values.rs) |
 
 Run one with `cargo run --example <name>`.
 

@@ -28,6 +28,10 @@ pub struct MacroArgs {
 
     /// If true, `build()` is a `const fn`, so constants can be validated at compile time.
     pub const_fn: darling::util::Flag,
+
+    /// Derives that are allowed even though they create `T` without validating it.
+    #[darling(default)]
+    pub allow_unvalidated: darling::util::PathList,
 }
 
 impl MacroArgs {

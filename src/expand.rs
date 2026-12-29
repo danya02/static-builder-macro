@@ -3,7 +3,7 @@
 use crate::{
     args::MacroArgs,
     build::generate_impls,
-    derives::find_derive,
+    derives::{check_unvalidated, find_derive},
     field::take_checks,
     validation::{Check, Mode},
 };
@@ -35,6 +35,13 @@ pub fn expand(args: MacroArgs, mut target: ItemStruct) -> darling::Result<TokenS
         )
         .with_span(&args.serde.span()));
     }
+
+    check_unvalidated(
+        &target,
+        !checks.is_empty(),
+        args.serde.is_present(),
+        &args.allow_unvalidated,
+    )?;
 
     if args.serde.is_present() && find_derive(&target.attrs, "Deserialize").is_none() {
         // Added before creating the builder, so that both structs get it,
