@@ -38,11 +38,13 @@ fn validate_triangle(it: &RightTriangleBuilder) -> Result<(), String> {
 
     if diff < 0.0 {
         Err(format!(
-            "the square of the hypotenuse is less than the squares of the sides by {diff}"
+            "the square of the hypotenuse is greater than the squares of the sides by {}",
+            diff.abs()
         ))
     } else {
         Err(format!(
-            "the square of the hypotenuse is greater than the squares of the sides by {diff}"
+            "the square of the hypotenuse is less than the squares of the sides by {}",
+            diff.abs()
         ))
     }
 }

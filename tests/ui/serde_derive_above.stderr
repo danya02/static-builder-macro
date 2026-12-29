@@ -1,0 +1,9 @@
+error[E0119]: conflicting implementations of trait `Deserialize<'_>` for type `Pair`
+ --> tests/ui/serde_derive_above.rs:6:1
+  |
+5 | #[derive(serde::Deserialize)]
+  |          ------------------ first implementation here
+6 | #[static_builder(serde)]
+  | ^^^^^^^^^^^^^^^^^^^^^^^^ conflicting implementation for `Pair`
+  |
+  = note: this error originates in the derive macro `::serde::Deserialize` (in Nightly builds, run with -Z macro-backtrace for more info)

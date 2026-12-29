@@ -1,7 +1,7 @@
 use darling::{Error, FromMeta, ast::NestedMeta};
 use proc_macro::{self, TokenStream};
 use quote::{ToTokens, quote};
-use syn::{Fields, Index, Visibility, parse_quote};
+use syn::{Attribute, Fields, Index, Token, Visibility, parse_quote, punctuated::Punctuated};
 
 #[derive(Debug, FromMeta)]
 struct MacroArgs {
@@ -20,8 +20,34 @@ struct MacroArgs {
     /// Otherwise, the `build()` method will return `Result<T, E>`,
     /// and the builder type will implement `TryInto<T>`.
     panic_on_error: darling::util::Flag,
+
+    /// If true, `T` implements `serde::Deserialize` by deserializing the builder
+    /// and then converting it, so that deserialized values are always validated.
+    /// Requires the calling crate to depend on `serde` with the `derive` feature.
+    serde: darling::util::Flag,
 }
 
+/// Generates a builder with the same fields as the struct, but all public,
+/// and a `build()` method that validates it and converts it to the struct.
+///
+/// Because the builder is created with an ordinary struct literal,
+/// forgetting a field is a compile error.
+///
+/// Arguments, all optional:
+/// - `validator = path`: a `fn(&FooBuilder) -> Result<(), E>` to run before building.
+/// - `error_type = Path`: the error returned by `build()`, by default `Box<dyn Error>`.
+/// - `builder_name = "Name"`: the name of the builder, by default `FooBuilder`.
+/// - `panic_on_error`: `build()` returns the struct directly, and panics if validation fails.
+/// - `serde`: implement `serde::Deserialize` for the struct by going through the builder,
+///   so that validation cannot be bypassed. Cannot be combined with both
+///   `validator` and `panic_on_error`, since bad input would then cause a panic.
+///
+/// Attributes below this one, including derives, are also applied to the builder.
+/// When using `serde`, a `Deserialize` derive is not needed; if there is one,
+/// it must be below this attribute.
+///
+/// Private fields only protect the struct from code outside its module:
+/// code in the same module can still construct it without validation.
 #[proc_macro_attribute]
 pub fn static_builder(attr: TokenStream, item: TokenStream) -> TokenStream {
     let attr_args = match NestedMeta::parse_meta_list(attr.into()) {
@@ -37,198 +63,177 @@ pub fn static_builder(attr: TokenStream, item: TokenStream) -> TokenStream {
             return TokenStream::from(e.write_errors());
         }
     };
+
+    if args.serde.is_present() && args.panic_on_error.is_present() && args.validator.is_some() {
+        return syn::Error::new(
+            args.serde.span(),
+            "`serde` cannot be combined with `validator` and `panic_on_error`: \
+             deserializing invalid input would panic instead of returning an error",
+        )
+        .into_compile_error()
+        .into();
+    }
+
     // parse the item as a struct definition
-    let struct_data = syn::parse_macro_input!(item as syn::ItemStruct);
+    let mut target = syn::parse_macro_input!(item as syn::ItemStruct);
 
-    // Create a new struct with a name that ends with _Builder
-    let mut builder = struct_data.clone();
-
-    builder.ident = match args.builder_name {
-        Some(name) => syn::Ident::new(&name, struct_data.ident.span()),
-        None => syn::Ident::new(
-            &format!("{}Builder", struct_data.ident),
-            struct_data.ident.span(),
-        ),
+    let builder_ident = match args.builder_name {
+        Some(name) => syn::Ident::new(&name, target.ident.span()),
+        None => syn::Ident::new(&format!("{}Builder", target.ident), target.ident.span()),
     };
 
-    builder.fields = match struct_data.fields {
-        Fields::Named(ref fields_named) => Fields::Named({
-            let mut new_fields = fields_named.clone();
-            new_fields
-                .named
-                .iter_mut()
-                .for_each(|field| field.vis = Visibility::Public(Default::default()));
-            new_fields
-        }),
-        Fields::Unnamed(ref fields_unnamed) => Fields::Unnamed({
-            let mut new_fields = fields_unnamed.clone();
-            new_fields
-                .unnamed
-                .iter_mut()
-                .for_each(|field| field.vis = Visibility::Public(Default::default()));
-            new_fields
-        }),
-        Fields::Unit => Fields::Unit,
-    };
+    if args.serde.is_present() && !derives_deserialize(&target.attrs) {
+        // Added before cloning, so that both structs get it
+        target
+            .attrs
+            .push(parse_quote!(#[derive(::serde::Deserialize)]));
+    }
 
-    // Builder now has all public fields
+    // The builder is the same struct, but with all fields public
+    let mut builder = target.clone();
+    builder.ident = builder_ident;
+    for field in builder.fields.iter_mut() {
+        field.vis = Visibility::Public(Default::default());
+    }
 
-    let default_error_type: syn::Path = parse_quote!(::std::boxed::Box<dyn ::std::error::Error>);
+    if args.serde.is_present() {
+        let builder_ident = &builder.ident;
+        let (_, ty_generics, _) = builder.generics.split_for_impl();
+        let builder_type = quote!(#builder_ident #ty_generics).to_string();
+        target
+            .attrs
+            .push(parse_quote!(#[serde(try_from = #builder_type)]));
+    }
 
-    // Add a build method
-    let builder_ident = builder.ident.clone();
-    let target_ident = struct_data.ident.clone();
-    let validator = args.validator;
-    let validator_error_type = args
+    let error_type = args
         .error_type
-        // .map(|e| e.into_token_stream())
-        .unwrap_or(default_error_type);
+        .unwrap_or_else(|| parse_quote!(::std::boxed::Box<dyn ::std::error::Error>));
 
-    let builder_fn = generate_builder(
-        builder_ident,
-        target_ident,
-        struct_data.fields.clone(),
-        validator,
-        validator_error_type,
+    let impls = generate_impls(
+        &builder.ident,
+        &target,
+        args.validator,
+        error_type,
         args.panic_on_error.is_present(),
     );
 
-    let items: [TokenStream; 3] = [
-        struct_data.into_token_stream().into(),
-        builder.into_token_stream().into(),
-        builder_fn.into(),
-    ];
-
-    items.into_iter().collect()
+    quote! {
+        #target
+        #builder
+        #impls
+    }
+    .into()
 }
 
-fn generate_builder(
-    builder_ident: syn::Ident,
-    target_ident: syn::Ident,
-    fields: Fields,
+/// Whether one of the attributes is a `#[derive(...)]` that includes `Deserialize`.
+fn derives_deserialize(attrs: &[Attribute]) -> bool {
+    attrs
+        .iter()
+        .filter(|attr| attr.path().is_ident("derive"))
+        .filter_map(|attr| {
+            attr.parse_args_with(Punctuated::<syn::Path, Token![,]>::parse_terminated)
+                .ok()
+        })
+        .flatten()
+        .any(|path| {
+            path.segments
+                .last()
+                .is_some_and(|segment| segment.ident == "Deserialize")
+        })
+}
+
+/// Generate the `build()` method and the matching `From` or `TryFrom` impl.
+fn generate_impls(
+    builder_ident: &syn::Ident,
+    target: &syn::ItemStruct,
     validator: Option<syn::ExprPath>,
-    validator_error_type: syn::Path,
+    error_type: syn::Path,
     panic_on_error: bool,
-) -> TokenStream {
-    let builder_ident = builder_ident.to_token_stream();
-    let target_ident = target_ident.to_token_stream();
+) -> proc_macro2::TokenStream {
+    let target_ident = &target.ident;
+    let (impl_generics, ty_generics, where_clause) = target.generics.split_for_impl();
 
     // Trivially move all fields to a new struct
-    let move_block = match fields {
-        Fields::Named(ref fields_named) => {
-            let fields_named = fields_named.named.clone();
-            let fields_assoc = fields_named.iter().map(|v| {
-                let name = v.ident.clone();
-                quote!(#name: self. #name)
+    let move_block = match &target.fields {
+        Fields::Named(fields) => {
+            let moves = fields.named.iter().map(|field| {
+                let name = &field.ident;
+                quote!(#name: self.#name)
             });
-            quote! {
-                #target_ident {
-                    #(#fields_assoc),*
-                }
-            }
+            quote!(#target_ident { #(#moves),* })
         }
-        Fields::Unnamed(ref fields_unnamed) => {
-            let fields_unnamed = fields_unnamed.unnamed.clone();
-            let fields_unnamed = fields_unnamed.iter().enumerate().map(|(idx, _v)| {
-                let idx = Index::from(idx);
-                quote!(self. #idx)
-            });
-            quote! {
-                #target_ident (
-                    #(#fields_unnamed),*
-                )
-            }
+        Fields::Unnamed(fields) => {
+            let indices = (0..fields.unnamed.len()).map(Index::from);
+            quote!(#target_ident ( #(self.#indices),* ))
         }
-        Fields::Unit => quote! { #builder_ident },
+        Fields::Unit => target_ident.to_token_stream(),
     };
 
-    let builder_fn = match (validator, panic_on_error) {
+    // Comments inside `quote!` are not interpolated, so build the docs as strings
+    let summary = format!("Converts this builder into a [`{target_ident}`].");
+    let details = match (&validator, panic_on_error) {
         (None, false) => {
-            // trivial case: no validation, result
-            quote! {
-                impl #builder_ident {
-                    /// Auto-generated builder function for #target_ident,
-                    /// created using the `static_builder` macro.
-                    ///
-                    /// This particular one does not perform any validation,
-                    /// so it will always return Ok.
-                    /// If this is not desired, use the `panic_on_error` flag in the `static_builder` macro.
-                    /// However, note that doing this means that adding validation in the future will be a breaking change.
-                    pub fn build(self) -> ::core::result::Result<#target_ident, #validator_error_type> {
-                        ::core::result::Result::Ok(#move_block)
-                    }
-                }
-            }
+            "This does not perform any validation, so it always returns `Ok`.\n\
+             If this is not desired, use the `panic_on_error` flag in the `static_builder` macro.\n\
+             However, note that doing this means that adding validation in the future \
+             will be a breaking change."
         }
         (None, true) => {
-            // trivial case: no validation, panic (therefore, just return the move-block)
-            quote! {
-                impl #builder_ident {
-                    /// Auto-generated builder function for #target_ident,
-                    /// created using the `static_builder` macro.
-                    ///
-                    /// This particular one does not perform any validation,
-                    /// and always returns the target struct.
-                    /// In the future, validation could be added to this function,
-                    /// and it might panic when the validation fails.
-                    pub fn build(self) -> #target_ident {
-                        #move_block
-                    }
-                }
-
-                impl ::std::convert::From<#builder_ident> for #target_ident {
-                    fn from(value: #builder_ident) -> #target_ident {
-                        value.build()
-                    }
-                }
-            }
+            "This does not perform any validation, and always returns the target struct.\n\
+             In the future, validation could be added, and this might panic when it fails."
         }
-        (Some(validator), false) => {
-            // validation, result
-            quote! {
-                impl #builder_ident {
-                    /// Auto-generated builder function for #target_ident,
-                    /// created using the `static_builder` macro.
-                    ///
-                    /// This particular one performs some validation on the builder's fields.
-                    /// If the validation fails, an error is returned.
-                    pub fn build(self) -> ::core::result::Result<#target_ident, #validator_error_type> {
-                        (#validator)(&self)?;
-                        ::core::result::Result::Ok(#move_block)
-                    }
-                }
-
-                impl ::std::convert::TryFrom<#builder_ident> for #target_ident {
-                    type Error = #validator_error_type;
-                    fn try_from(value: #builder_ident) -> ::core::result::Result<#target_ident, #validator_error_type> {
-                        value.build()
-                    }
-                }
-            }
+        (Some(_), false) => {
+            "This validates the builder's fields, and returns an error if the validation fails."
         }
-        (Some(validator), true) => {
-            // validation, panic
-            quote! {
-                impl #builder_ident {
-                    /// Auto-generated builder function for #target_ident,
-                    /// created using the `static_builder` macro.
-                    ///
-                    /// This particular one performs some validation on the builder's fields.
-                    /// If the validation fails, it will panic.
-                    pub fn build(self) -> #target_ident {
-                        (#validator)(&self).expect(concat!("validation for type ", stringify!(#target_ident), " failed"));
-                        #move_block
-                    }
-                }
-
-                impl ::std::convert::From<#builder_ident> for #target_ident {
-                    fn from(value: #builder_ident) -> #target_ident {
-                        value.build()
-                    }
-                }
-            }
+        (Some(_), true) => {
+            "# Panics\n\nThis validates the builder's fields, and panics if the validation fails."
         }
     };
+    let docs = quote! {
+        #[doc = #summary]
+        #[doc = ""]
+        #[doc = #details]
+    };
 
-    builder_fn.into()
+    if panic_on_error {
+        let message = format!("validation for type {target_ident} failed");
+        let validate = validator.map(|validator| quote!((#validator)(&self).expect(#message);));
+        quote! {
+            impl #impl_generics #builder_ident #ty_generics #where_clause {
+                #docs
+                pub fn build(self) -> #target_ident #ty_generics {
+                    #validate
+                    #move_block
+                }
+            }
+
+            impl #impl_generics ::core::convert::From<#builder_ident #ty_generics>
+                for #target_ident #ty_generics #where_clause
+            {
+                fn from(value: #builder_ident #ty_generics) -> Self {
+                    value.build()
+                }
+            }
+        }
+    } else {
+        let validate = validator.map(|validator| quote!((#validator)(&self)?;));
+        quote! {
+            impl #impl_generics #builder_ident #ty_generics #where_clause {
+                #docs
+                pub fn build(self) -> ::core::result::Result<#target_ident #ty_generics, #error_type> {
+                    #validate
+                    ::core::result::Result::Ok(#move_block)
+                }
+            }
+
+            impl #impl_generics ::core::convert::TryFrom<#builder_ident #ty_generics>
+                for #target_ident #ty_generics #where_clause
+            {
+                type Error = #error_type;
+                fn try_from(value: #builder_ident #ty_generics) -> ::core::result::Result<Self, #error_type> {
+                    value.build()
+                }
+            }
+        }
+    }
 }
