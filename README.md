@@ -24,3 +24,26 @@ let range = RangeBuilder { lo: 1, hi: 2 }.build()?;
 With the `serde` flag, `Range` also implements `Deserialize`, and invalid input is rejected with the validator's error.
 This requires `serde` with the `derive` feature in your crate.
 Without the flag, deriving `Deserialize` yourself **bypasses the validator**.
+
+With the `const_fn` and `panic_on_error` flags, an invalid constant is a compile error.
+The validator must be a `const fn`, and the fields can't have destructors, which excludes types like `String`.
+
+## When to use this
+
+| Scenario | Example |
+|---|---|
+| Trying out the basics | [`basic`](examples/basic.rs) |
+| Fields must agree with each other, and callers handle specific errors | [`domain_errors`](examples/domain_errors.rs) |
+| Loading config files or requests you don't control | [`config_file`](examples/config_file.rs) |
+| Checking hand-written constants during the build | [`const_table`](examples/const_table.rs) |
+| Some fields are optional, or values are modified later | [`optional_fields`](examples/optional_fields.rs) |
+
+Run one with `cargo run --example <name>`.
+
+You probably don't need this if:
+
+- Any combination of field values is valid. Use a plain struct with public fields.
+- You are only restricting a single value. Consider [`nutype`](https://docs.rs/nutype).
+- You want chained setters. Consider [`bon`](https://bon-rs.com).
+
+Private fields only protect the struct from code outside its module, so define it in its own module, like the examples do.
