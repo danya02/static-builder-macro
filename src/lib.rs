@@ -25,6 +25,9 @@ struct MacroArgs {
     /// and then converting it, so that deserialized values are always validated.
     /// Requires the calling crate to depend on `serde` with the `derive` feature.
     serde: darling::util::Flag,
+
+    /// If true, `build()` is a `const fn`, so constants can be validated at compile time.
+    const_fn: darling::util::Flag,
 }
 
 /// Generates a builder with the same fields as the struct, but all public,
@@ -41,6 +44,11 @@ struct MacroArgs {
 /// - `serde`: implement `serde::Deserialize` for the struct by going through the builder,
 ///   so that validation cannot be bypassed. Cannot be combined with both
 ///   `validator` and `panic_on_error`, since bad input would then cause a panic.
+///
+/// - `const_fn`: make `build()` a `const fn`, so that an invalid constant is a compile error.
+///   The validator must be a `const fn` returning exactly `error_type`,
+///   or a `&str` error when combined with `panic_on_error`.
+///   The fields cannot have destructors, which excludes types like `String`.
 ///
 /// Attributes below this one, including derives, are also applied to the builder.
 /// When using `serde`, a `Deserialize` derive is not needed; if there is one,
@@ -115,6 +123,7 @@ pub fn static_builder(attr: TokenStream, item: TokenStream) -> TokenStream {
         args.validator,
         error_type,
         args.panic_on_error.is_present(),
+        args.const_fn.is_present(),
     );
 
     quote! {
@@ -149,6 +158,7 @@ fn generate_impls(
     validator: Option<syn::ExprPath>,
     error_type: syn::Path,
     panic_on_error: bool,
+    const_fn: bool,
 ) -> proc_macro2::TokenStream {
     let target_ident = &target.ident;
     let (impl_generics, ty_generics, where_clause) = target.generics.split_for_impl();
@@ -195,13 +205,26 @@ fn generate_impls(
         #[doc = #details]
     };
 
+    let constness = const_fn.then(|| quote!(const));
+
     if panic_on_error {
         let message = format!("validation for type {target_ident} failed");
-        let validate = validator.map(|validator| quote!((#validator)(&self).expect(#message);));
+        let validate = validator.map(|validator| {
+            if const_fn {
+                // `expect` is not const, and const panics can only display a `&str`
+                quote! {
+                    if let ::core::result::Result::Err(error) = #validator(&self) {
+                        ::core::panic!("{}", error);
+                    }
+                }
+            } else {
+                quote!((#validator)(&self).expect(#message);)
+            }
+        });
         quote! {
             impl #impl_generics #builder_ident #ty_generics #where_clause {
                 #docs
-                pub fn build(self) -> #target_ident #ty_generics {
+                pub #constness fn build(self) -> #target_ident #ty_generics {
                     #validate
                     #move_block
                 }
@@ -216,11 +239,22 @@ fn generate_impls(
             }
         }
     } else {
-        let validate = validator.map(|validator| quote!((#validator)(&self)?;));
+        let validate = validator.map(|validator| {
+            if const_fn {
+                // `?` is not const, because it converts the error
+                quote! {
+                    if let ::core::result::Result::Err(error) = #validator(&self) {
+                        return ::core::result::Result::Err(error);
+                    }
+                }
+            } else {
+                quote!((#validator)(&self)?;)
+            }
+        });
         quote! {
             impl #impl_generics #builder_ident #ty_generics #where_clause {
                 #docs
-                pub fn build(self) -> ::core::result::Result<#target_ident #ty_generics, #error_type> {
+                pub #constness fn build(self) -> ::core::result::Result<#target_ident #ty_generics, #error_type> {
                     #validate
                     ::core::result::Result::Ok(#move_block)
                 }
