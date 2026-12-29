@@ -4,6 +4,7 @@ use crate::{
     args::MacroArgs,
     build::generate_impls,
     derives::find_derive,
+    field::take_checks,
     validation::{Check, Mode},
 };
 use darling::Error;
@@ -17,19 +18,19 @@ pub fn expand(args: MacroArgs, mut target: ItemStruct) -> darling::Result<TokenS
         const_fn: args.const_fn.is_present(),
     };
 
-    let checks: Vec<Check> = args
-        .validator
-        .map(|validator| Check {
-            validator,
-            argument: quote!(&self),
-            subject: format!("type {}", target.ident),
-        })
-        .into_iter()
-        .collect();
+    // Fields first, so that the struct's validator can rely on them being valid.
+    // This also removes the field attributes before they're copied to the builder.
+    let mut checks = take_checks(&mut target.fields)?;
+    checks.extend(args.validator.map(|validator| Check {
+        validator,
+        argument: quote!(&self),
+        map_err: None,
+        subject: format!("type {}", target.ident),
+    }));
 
     if args.serde.is_present() && mode.panic_on_error && !checks.is_empty() {
         return Err(Error::custom(
-            "`serde` cannot be combined with `validator` and `panic_on_error`: \
+            "`serde` cannot be combined with both a validator and `panic_on_error`: \
              deserializing invalid input would panic instead of returning an error",
         )
         .with_span(&args.serde.span()));

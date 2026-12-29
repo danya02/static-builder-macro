@@ -2,6 +2,7 @@ mod args;
 mod build;
 mod derives;
 mod expand;
+mod field;
 mod validation;
 
 use args::MacroArgs;
@@ -21,11 +22,20 @@ use proc_macro::TokenStream;
 /// - `panic_on_error`: `build()` returns the struct directly, and panics if validation fails.
 /// - `serde`: implement `serde::Deserialize` for the struct by going through the builder,
 ///   so that validation cannot be bypassed. Cannot be combined with both
-///   `validator` and `panic_on_error`, since bad input would then cause a panic.
+///   validation and `panic_on_error`, since bad input would then cause a panic.
 /// - `const_fn`: make `build()` a `const fn`, so that an invalid constant is a compile error.
-///   The validator must be a `const fn` returning exactly `error_type`,
+///   Validators must be `const fn`s returning exactly `error_type`,
 ///   or a `&str` error when combined with `panic_on_error`.
 ///   The fields cannot have destructors, which excludes types like `String`.
+///
+/// Fields can have their own validators, using `#[builder(...)]` on the field:
+/// - `validator = path`: a `fn(&T) -> Result<(), E>` to run on the value of the field.
+/// - `map_err = path`: a function or enum variant to apply to the error,
+///   for example to tell apart two fields that use the same validator.
+///
+/// These run in declaration order, before the validator of the struct,
+/// which can therefore rely on each field being valid. The first error is returned.
+/// The requirements of `const_fn` also apply to them, after `map_err`.
 ///
 /// Attributes below this one, including derives, are also applied to the builder.
 /// When using `serde`, a `Deserialize` derive is not needed; if there is one,

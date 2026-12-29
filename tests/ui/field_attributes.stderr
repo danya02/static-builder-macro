@@ -1,0 +1,11 @@
+error: `map_err` has no effect without `validator`
+ --> tests/ui/field_attributes.rs:5:25
+  |
+5 |     #[builder(map_err = Some)]
+  |                         ^^^^
+
+error: Unknown field: `validater`. Did you mean `validator`?
+ --> tests/ui/field_attributes.rs:7:15
+  |
+7 |     #[builder(validater = check)]
+  |               ^^^^^^^^^^^^^^^^^

@@ -26,7 +26,14 @@ This requires `serde` with the `derive` feature in your crate.
 Without the flag, deriving `Deserialize` yourself **bypasses the validator**.
 
 With the `const_fn` and `panic_on_error` flags, an invalid constant is a compile error.
-The validator must be a `const fn`, and the fields can't have destructors, which excludes types like `String`.
+Validators must be `const fn`s, and the fields can't have destructors, which excludes types like `String`.
+
+Fields can also have their own validators, which run before the one for the struct:
+
+```rust
+#[builder(validator = validate_port, map_err = ConfigError::HttpPort)]
+http_port: u16,
+```
 
 ## When to use this
 
@@ -34,6 +41,7 @@ The validator must be a `const fn`, and the fields can't have destructors, which
 |---|---|
 | Trying out the basics | [`basic`](examples/basic.rs) |
 | Fields must agree with each other, and callers handle specific errors | [`domain_errors`](examples/domain_errors.rs) |
+| Rules about single fields, possibly shared between fields | [`field_validators`](examples/field_validators.rs) |
 | Loading config files or requests you don't control | [`config_file`](examples/config_file.rs) |
 | Checking hand-written constants during the build | [`const_table`](examples/const_table.rs) |
 | Some fields are optional, or values are modified later | [`optional_fields`](examples/optional_fields.rs) |

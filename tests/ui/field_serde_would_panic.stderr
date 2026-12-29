@@ -1,0 +1,5 @@
+error: `serde` cannot be combined with both a validator and `panic_on_error`: deserializing invalid input would panic instead of returning an error
+ --> tests/ui/field_serde_would_panic.rs:3:34
+  |
+3 | #[static_builder(panic_on_error, serde)]
+  |                                  ^^^^^
