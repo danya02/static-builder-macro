@@ -39,6 +39,7 @@ struct MacroArgs {
 /// Arguments, all optional:
 /// - `validator = path`: a `fn(&FooBuilder) -> Result<(), E>` to run before building.
 /// - `error_type = Path`: the error returned by `build()`, by default `Box<dyn Error>`.
+///   This must be a path, so use a type alias for types like `&'static str`.
 /// - `builder_name = "Name"`: the name of the builder, by default `FooBuilder`.
 /// - `panic_on_error`: `build()` returns the struct directly, and panics if validation fails.
 /// - `serde`: implement `serde::Deserialize` for the struct by going through the builder,
@@ -91,10 +92,11 @@ pub fn static_builder(attr: TokenStream, item: TokenStream) -> TokenStream {
     };
 
     if args.serde.is_present() && !derives_deserialize(&target.attrs) {
-        // Added before cloning, so that both structs get it
+        // Added before cloning, so that both structs get it,
+        // and at the start, since it must precede any `#[serde(...)]` attributes
         target
             .attrs
-            .push(parse_quote!(#[derive(::serde::Deserialize)]));
+            .insert(0, parse_quote!(#[derive(::serde::Deserialize)]));
     }
 
     // The builder is the same struct, but with all fields public

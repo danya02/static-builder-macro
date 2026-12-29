@@ -52,6 +52,21 @@ pub struct Infallible {
     a: i32,
 }
 
+/// The only derive that knows about `#[serde(...)]` is the one added by the macro.
+#[static_builder(serde)]
+#[derive(Debug)]
+#[serde(deny_unknown_fields)]
+pub struct Strict {
+    #[serde(default)]
+    a: i32,
+}
+
+#[test]
+fn attributes_without_other_serde_derives() {
+    assert_eq!(serde_json::from_str::<Strict>("{}").unwrap().a, 0);
+    assert!(serde_json::from_str::<Strict>(r#"{"b":1}"#).is_err());
+}
+
 #[test]
 fn valid_input_and_field_attributes() {
     let range: Range = serde_json::from_str(r#"{"HI":1}"#).unwrap();
